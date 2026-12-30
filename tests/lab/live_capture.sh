@@ -21,9 +21,14 @@ timeout 300 docker run --rm --network none --memory 1g --pids-limit 128 \
   --read-only --tmpfs /tmp:rw,size=64m -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE=1 \
   -e PYTHONPATH=/src/src -v "$REPO":/src:ro -w /tmp "$TAG" sh -c '
 python -m http.server 8080 --bind 127.0.0.1 >/dev/null 2>&1 &
-( sleep 3; for i in 1 2 3 4 5; do
-    python -c "import urllib.request as u; u.urlopen(\"http://127.0.0.1:8080/\").read()"
-    sleep 0.3; done ) &
+# keep requests going for ~15 s so a slow scapy start still sees traffic (reviewer nit)
+( sleep 1; python -c "
+import time, urllib.request as u
+end = time.time() + 15
+while time.time() < end:
+    u.urlopen(\"http://127.0.0.1:8080/\").read()
+    time.sleep(0.3)
+" ) &
 python -m pktveil capture -i lo -c 60 -d 20 -w /tmp/live.pcapng --engine scapy
 echo "capture_rc=$?"
 ls -l /tmp/live.pcapng
