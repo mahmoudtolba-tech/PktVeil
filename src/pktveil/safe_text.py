@@ -3,9 +3,12 @@
 Network data (DNS names, banners, payloads) and model-supplied text can carry
 ANSI/OSC escapes, carriage returns, backspaces or bidi controls that rewrite
 what the human sees. Rich would also read "[red]..." as markup. So: escape every
-C0/C1 control, DEL and bidi control, and hand Rich a Text object, never markup.
+C0/C1 control, DEL, bidi control and every Unicode format (Cf) character
+(zero-width, word joiner, soft hyphen, tags), and hand Rich a Text, never markup.
 """
 from __future__ import annotations
+
+import unicodedata
 
 from rich.text import Text
 
@@ -20,7 +23,7 @@ def escape(value: object, limit: int = 512) -> str:
         o = ord(ch)
         if o < 0x20 or o == 0x7F or 0x80 <= o <= 0x9F:
             out.append(f"\\x{o:02x}")
-        elif o in _BIDI or 0x2028 <= o <= 0x2029 or o == 0xFEFF:
+        elif o in _BIDI or 0x2028 <= o <= 0x2029 or unicodedata.category(ch) == "Cf":
             out.append(f"\\u{o:04x}")
         elif ch == "\\":
             out.append("\\\\")

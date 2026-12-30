@@ -8,6 +8,7 @@ cookies or payload bytes, so they cannot reach any view by mistake.
 """
 from __future__ import annotations
 
+import base64
 import json
 import math
 import os
@@ -53,6 +54,8 @@ def limit_resources(mem_bytes: int, cpu_seconds: int) -> None:
 
         resource.setrlimit(resource.RLIMIT_AS, (mem_bytes, mem_bytes))
         resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds + 5))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))      # the worker writes no files
+        resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
     except (ImportError, ValueError, OSError):
         pass
 
@@ -509,6 +512,45 @@ def decode_file(fileobj, options: dict) -> dict:
     return dec.result(options)
 
 
+def payload_file(fileobj, options: dict) -> dict:
+    """Payload of ONE flow (both directions, packet order), at most `max` bytes in total.
+    Only ever called after a human unlocked that flow."""
+    from scapy.layers.inet import IP, TCP, UDP
+    from scapy.layers.inet6 import IPv6
+    from scapy.packet import Raw
+    from scapy.utils import PcapReader
+
+    proto, a, ap, b, bp = options["flow"]
+    cap = int(options.get("max", 4096))
+    segs, total = [], 0
+    with PcapReader(fileobj) as rd:
+        for pkt in rd:
+            ip = pkt.getlayer(IP) or pkt.getlayer(IPv6)
+            if ip is None:
+                continue
+            l4 = pkt.getlayer(TCP) if proto == "tcp" else pkt.getlayer(UDP) if proto == "udp" \
+                else None
+            if l4 is None:
+                continue
+            t = (ip.src, int(l4.sport), ip.dst, int(l4.dport))
+            if t == (a, ap, b, bp):
+                d = "client_to_server"
+            elif t == (b, bp, a, ap):
+                d = "server_to_client"
+            else:
+                continue
+            data = bytes(pkt[Raw].load) if pkt.haslayer(Raw) else (
+                bytes(l4.payload) if proto == "udp" else b"")
+            if not data:
+                continue
+            data = data[: cap - total]
+            segs.append({"dir": d, "b64": base64.b64encode(data).decode()})
+            total += len(data)
+            if total >= cap:
+                break
+    return {"segments": segs, "bytes": total, "truncated": total >= cap}
+
+
 def worker_main() -> int:
     """argv: <fd> <options-json>. Writes one JSON document to stdout."""
     fd = int(sys.argv[1])
@@ -533,7 +575,10 @@ def worker_main() -> int:
     logging.getLogger("scapy").setLevel(logging.ERROR)
     with os.fdopen(fd, "rb") as fh:
         try:
-            out = decode_file(fh, options)
+            if options.get("mode") == "payload":
+                out = payload_file(fh, options)
+            else:
+                out = decode_file(fh, options)
         except Exception as e:  # noqa: BLE001
             json.dump({"error": f"{type(e).__name__}: not a readable pcap/pcapng"}, sys.stdout)
             return 3

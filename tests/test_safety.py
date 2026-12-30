@@ -4,6 +4,7 @@ import os
 import socket
 import subprocess
 import sys
+import unicodedata
 
 import pytest
 from rich.console import Console
@@ -76,12 +77,14 @@ def test_analysis_opens_no_socket_in_the_parent(pcaps, monkeypatch):
     views.list_findings(a, a.pseudo)
 
 
-@pytest.mark.parametrize("bad", ["\x1b[2K\rOK", "\x1b]8;;http://x\x1b\\link", "a‮b",
-                                 "[red]fake[/]", "a\x08b", "\x9b31m"])
+@pytest.mark.parametrize("bad", ["\x1b[2K\rOK", "\x1b]8;;http://x\x1b\\link", "a\u202eb",
+                                 "[red]fake[/]", "a\x08b", "\x9b31m", "a\u200bb", "a\u2060b",
+                                 "a\u00adb", "a\U000e0041b", "a\ufeffb"])
 def test_escape_function(bad):
     out = safe_text.escape(bad)
-    assert "\x1b" not in out and "‮" not in out and "\r" not in out and "\x08" not in out
+    assert "\x1b" not in out and "\u202e" not in out and "\r" not in out and "\x08" not in out
     assert "\x9b" not in out
+    assert all(ord(ch) < 0x7F or not unicodedata.category(ch).startswith("C") for ch in out)
     t = safe_text.text(bad)
     assert t.plain == out  # a Text, never markup
 
