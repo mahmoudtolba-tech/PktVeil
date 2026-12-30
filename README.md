@@ -24,7 +24,7 @@ PktVeil reads a pcap/pcapng file on your machine, builds a flow table, runs loca
 
 ## 60-second quickstart
 ```bash
-pip install .                                     # from a clone; Python 3.10+
+pipx install pktveil                              # Python 3.10+ (or: pipx install . from a clone)
 pktveil analyze capture.pcapng                    # local report, redacted, no AI involved
 ```
 
@@ -153,4 +153,4 @@ PktVeil's aim is the combination: redaction on by default, covering addresses, M
 Only analyze traffic you own or are authorised to inspect.
 
 ## License
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](https://github.com/mahmoudtolba-tech/pktveil/blob/main/LICENSE).
