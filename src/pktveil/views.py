@@ -9,7 +9,7 @@ credential value: the parse worker never extracts them in the first place.
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from pktveil.analysis import Analysis
 from pktveil.detect import SEVERITY
@@ -28,7 +28,7 @@ class ViewError(ValueError):
 def _ts(t):
     if t is None:
         return None
-    return datetime.fromtimestamp(t, tz=timezone.utc).isoformat(timespec="milliseconds")
+    return datetime.fromtimestamp(t, tz=UTC).isoformat(timespec="milliseconds")
 
 
 def host(namer, ip):
