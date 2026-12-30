@@ -40,17 +40,23 @@ def _human(args):
     from pktveil.safe_text import escape
 
     try:
+        state.require_tty()          # before any work: a non-terminal caller learns nothing
+    except state.NotHuman as e:
+        state.audit(f"{args.cmd}_refused", reason=str(e))
+        print(f"pktveil: refused: {e}", file=sys.stderr)
+        return None, 3, None
+    try:
         s = state.Session.load(args.session)
     except LookupError as e:
         print(f"pktveil: {e}", file=sys.stderr)
-        return None, None, None
+        return None, 2, None
     return s, state, escape
 
 
 def _unlock(args) -> int:
     s, state, escape = _human(args)
     if s is None:
-        return 2
+        return state
     try:
         ttl = state.parse_ttl(args.ttl)
     except ValueError as e:
@@ -59,8 +65,10 @@ def _unlock(args) -> int:
     caps = s.captures()
     cid = args.capture or (next(iter(caps)) if len(caps) == 1 else None)
     if cid not in caps:
-        print("pktveil: name the capture with --capture (see the AI's capture_id)",
-              file=sys.stderr)
+        where = f"session {s.sid} has " + (", ".join(sorted(caps)) or "no captures")
+        print(f"pktveil: capture {escape(str(args.capture or '(none given)'))} not found: "
+              f"{where}. Pass --session and --capture exactly as in the command the AI "
+              "shows you.", file=sys.stderr)
         return 2
     rec = caps[cid]
     try:
@@ -125,18 +133,13 @@ def _reveal(args) -> int:
 
     s, state, escape = _human(args)
     if s is None:
-        return 2
+        return state
     kind, _, hexpart = args.id.partition("-")
     if kind not in ("host", "mac", "name") or not hexpart:
         print("pktveil: not a pseudonym (host-..., mac-..., name-...)", file=sys.stderr)
         return 2
-    try:
-        state.human_confirm(f"Show the real value of {escape(args.id)} on this screen?")
-    except state.NotHuman as e:
-        state.audit("reveal_refused", session=s.sid, id=args.id, reason=str(e))
-        print(f"pktveil: refused: {e}", file=sys.stderr)
-        return 3
     key = s.key
+    found = None
     for rec in s.captures().values():
         try:
             a = analyze(rec["path"])
@@ -147,11 +150,24 @@ def _reveal(args) -> int:
                 continue
             dig = hmac.new(key, f"{k}\0{v}".encode(), hashlib.sha256).hexdigest()
             if dig.startswith(hexpart) and len(hexpart) >= 8:
-                state.audit("reveal", session=s.sid, id=args.id)
-                print(f"{escape(args.id)} = {escape(v)}")
-                return 0
-    print("pktveil: not found in this session's captures", file=sys.stderr)
-    return 1
+                found = v
+                break
+        if found is not None:
+            break
+    if found is None:
+        # qa T046 finding 1(c): say so BEFORE asking for a code
+        print(f"pktveil: {escape(args.id)} is not in session {s.sid}; pass --session as in "
+              "the command the AI shows you", file=sys.stderr)
+        return 1
+    try:
+        state.human_confirm(f"Show the real value of {escape(args.id)} on this screen?")
+    except state.NotHuman as e:
+        state.audit("reveal_refused", session=s.sid, id=args.id, reason=str(e))
+        print(f"pktveil: refused: {e}", file=sys.stderr)
+        return 3
+    state.audit("reveal", session=s.sid, id=args.id)
+    print(f"{escape(args.id)} = {escape(found)}")
+    return 0
 
 
 def _audit(args) -> int:

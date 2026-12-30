@@ -91,7 +91,16 @@ class Session:
         if sid is None:
             if not sessions:
                 raise LookupError("no pktveil session yet; start `pktveil mcp` first")
-            return cls(sessions[-1].parent.name, root)
+            # qa T046 finding 1: never guess the newest one. Use the only session that has
+            # captures; if several do, the human must name it (the AI's command includes it).
+            used = [p.parent.name for p in sessions
+                    if read_private(p.parent / "captures.json").strip() not in (b"{}", b"")]
+            if len(used) == 1:
+                return cls(used[0], root)
+            if not used:
+                raise LookupError("no session has an open capture yet; pass --session")
+            raise LookupError("several sessions have captures (" + ", ".join(used[-5:]) +
+                              "); pass --session: use the exact command the AI shows you")
         if "/" in sid or sid.startswith("."):
             raise LookupError("bad session id")
         s = cls(sid, root)
@@ -232,6 +241,12 @@ def audit_entries(n: int = 20) -> list[dict]:
 
 class NotHuman(Exception):
     pass
+
+
+def require_tty() -> None:
+    """The cheap part of MUST-H4, checked before any work: stdin and stdout are TTYs."""
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise NotHuman("this step needs an interactive terminal (stdin and stdout)")
 
 
 def human_confirm(what: str, *, tty_path: str | int = "/dev/tty", now=time.monotonic) -> None:

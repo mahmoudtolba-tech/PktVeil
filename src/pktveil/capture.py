@@ -50,6 +50,9 @@ def dumpcap_argv(dumpcap: str, iface: str, count, duration, out: str, promisc: b
 
 
 def _scapy(iface, count, duration, out, promisc) -> int:
+    import logging
+
+    logging.getLogger("scapy").setLevel(logging.ERROR)   # qa T046 finding 7: noise on lo
     from scapy.config import conf
     from scapy.sendrecv import sniff
     from scapy.utils import PcapNgWriter, PcapWriter

@@ -220,3 +220,30 @@ def test_scapy_capture_writes_through_the_claimed_fd(tmp_path, monkeypatch):
     out = tmp_path / "x.pcapng"
     assert capture.main("eth0", 1, None, str(out), False, engine="scapy") == 0
     assert opened and opened[0].startswith("/proc/self/fd/")
+
+
+def test_model_not_pulled_message(monkeypatch):
+    class NotFound(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    srv = HTTPServer(("127.0.0.1", 0), NotFound)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(ask.AskError, match="ollama pull qwen9:1b"):
+            ask._post(f"http://127.0.0.1:{srv.server_port}/v1", {"model": "qwen9:1b"}, 10)
+    finally:
+        srv.shutdown()
+
+
+def test_root_tilde_is_expanded(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "st"))
+    (tmp_path / "caps").mkdir()
+    srv = mcp_server.Server(["~/caps"], {"reveal_public_domain_names": False})
+    assert srv.roots == [str((tmp_path / "caps").resolve())]

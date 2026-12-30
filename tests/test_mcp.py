@@ -47,7 +47,9 @@ def mcp_session(env, script):
         async with stdio_client(params) as streams:
             read, write = streams[0], streams[1]
             async with ClientSession(read, write) as s:
-                await s.initialize()
+                init = await s.initialize()
+                info = getattr(init, "server_info", None) or getattr(init, "serverInfo", None)
+                out["server_version"] = info.version
                 tools = {t.name: t for t in (await s.list_tools()).tools}
 
                 async def call(name, **args):
@@ -80,7 +82,11 @@ def test_tool_list_is_exactly_the_safe_set(env):
     async def script(call, tools):
         return tools
 
-    tools = mcp_session(env, script)["ret"]
+    got = mcp_session(env, script)
+    tools = got["ret"]
+    from pktveil import __version__
+
+    assert got["server_version"] == __version__            # qa T046 finding 6
     assert set(tools) == EXPECTED_TOOLS
     for bad in ("unlock", "reveal", "capture", "write", "policy", "approve", "shell"):
         assert not any(bad in n and n not in ("open_capture", "capture_summary",

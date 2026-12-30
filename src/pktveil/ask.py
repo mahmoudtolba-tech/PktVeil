@@ -12,6 +12,7 @@ import ipaddress
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -98,6 +99,11 @@ def _post(url: str, body: dict, timeout: int) -> dict:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         with opener.open(req, timeout=timeout) as r:
             raw = r.read(MAX_RESPONSE + 1)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise AskError(f"the endpoint answered 404: model {body.get('model')!r} not found "
+                           f"(for Ollama: `ollama pull {body.get('model')}`)") from None
+        raise AskError(f"the model endpoint answered HTTP {e.code}") from None
     except OSError as e:
         raise AskError(f"cannot reach the model endpoint ({type(e).__name__})") from None
     if len(raw) > MAX_RESPONSE:
@@ -165,7 +171,7 @@ def main(capture: str, question: str, url: str, model: str, allow_remote: bool,
     except AskError as e:
         print(f"pktveil: {e}", file=sys.stderr)
         return 2
-    real = os.path.realpath(capture)
+    real = os.path.realpath(os.path.expanduser(capture))
     try:
         server = mcp_server.Server([os.path.dirname(real)],
                                    {"reveal_public_domain_names": False})

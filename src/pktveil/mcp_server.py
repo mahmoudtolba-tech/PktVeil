@@ -94,7 +94,7 @@ class Server:
                  max_bytes: int = MAX_BYTES, max_packets: int = MAX_PACKETS):
         if not roots:
             raise ValueError("at least one --root is required")
-        self.roots = [os.path.realpath(r) for r in roots]
+        self.roots = [os.path.realpath(os.path.expanduser(r)) for r in roots]
         for r in self.roots:
             if not os.path.isdir(r):
                 raise ValueError(f"--root {r} is not a directory")
@@ -240,7 +240,12 @@ def build(server: Server):
     except ImportError:  # mcp 1.x
         from mcp.server.fastmcp import FastMCP as _MCP
 
-    app = _MCP("pktveil", instructions=INSTRUCTIONS)
+    from pktveil import __version__
+
+    try:
+        app = _MCP("pktveil", instructions=INSTRUCTIONS, version=__version__)
+    except TypeError:  # mcp 1.x FastMCP has no version argument
+        app = _MCP("pktveil", instructions=INSTRUCTIONS)
 
     def reg(name, desc):
         method = getattr(server, name)

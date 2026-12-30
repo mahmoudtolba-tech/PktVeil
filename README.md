@@ -4,7 +4,6 @@
 
 PktVeil reads a pcap/pcapng file on your machine, builds a flow table, runs local detectors and gives you, or an AI assistant, a summary. By default, the summary has real addresses and names replaced by stable pseudonyms. Credentials, URLs and payloads are left out entirely.
 
-> **Status: v3.0 release candidate.** The client setup lines below are being re-checked from a clean install; any change will be noted here.
 
 ## What is different
 - **Redaction is on by default.**
@@ -36,24 +35,28 @@ pktveil ask capture.pcapng "Is anything suspicious in this capture?"
 - `ask` runs the same redacted tools as the MCP server against Ollama at `http://127.0.0.1:11434/v1`.
 - Any other endpoint must be `https` and needs `--allow-remote-model`. It is printed before anything is sent, because the redacted views then leave your machine.
 - An API key, if your endpoint needs one, is read from `PKTVEIL_API_KEY` only.
+- Small local models can invent details that are not in the data. Check what they say against `pktveil analyze`.
 
-**Claude Code:**
+**Claude Code** (tested: connects):
 ```bash
 claude mcp add pktveil -- pktveil mcp --root ~/captures
 ```
 
-**Codex CLI** (`~/.codex/config.toml`):
+**Codex CLI** (`~/.codex/config.toml`; tested: the config is read and listed, the live connection was not run):
 ```toml
 [mcp_servers.pktveil]
 command = "pktveil"
 args = ["mcp", "--root", "/home/you/captures"]
 ```
 
-**Gemini CLI** (`~/.gemini/settings.json`), **Cursor** (`~/.cursor/mcp.json`) and **Antigravity** (its MCP raw config) use the same shape:
+**Gemini CLI** (`~/.gemini/settings.json`; tested: connects) uses this shape. So do **Antigravity** (`~/.gemini/config/mcp_config.json`; config per its docs, not run) and **Cursor** (`~/.cursor/mcp.json`; not verified):
 ```json
 { "mcpServers": { "pktveil": { "command": "pktveil",
     "args": ["mcp", "--root", "/home/you/captures"] } } }
 ```
+
+- Use a full path in JSON and TOML configs. `~` works too, because PktVeil expands it.
+- Gemini CLI starts the server only in a folder you have trusted. In an untrusted folder it shows the server as "Disabled".
 
 Then ask your assistant: *"Open capture.pcapng with pktveil and tell me what stands out."*
 
@@ -78,11 +81,13 @@ Nothing listens on a port: the client starts this command and talks to it over s
 
 **What only you can do, in your own terminal:**
 ```bash
-pktveil unlock f-12 --capture c-1 --ttl 10m   # shows you the real 5-tuple, asks for a one-time code
-pktveil reveal host-7f3a91c2                  # shows you the real value of one pseudonym
+pktveil unlock f-12 --capture c-1 --session 20261230-201413-9dd587 --ttl 10m
+pktveil reveal host-7f3a91c2 --session 20261230-201413-9dd587
 pktveil audit verify                          # re-walks the hash chain
 pktveil sessions prune --days 7               # deletes old session keys
 ```
+- **Use the exact command the AI shows you.** When it asks for a payload, it gets back the full `pktveil unlock … --session …` line. Without `--session`, PktVeil only proceeds when exactly one session has captures; otherwise it lists them and asks you to choose.
+- `unlock` shows you the real 5-tuple and asks for a one-time code. `reveal` shows you the real value of one pseudonym.
 - Both human steps refuse unless stdin and stdout are a terminal.
 - The code is random and single-use. It is valid for 2 minutes, and three wrong tries end the attempt.
 - Each session's key file (`~/.local/state/pktveil/sessions/<id>/key`, 0600) **is the re-identification key**: prune old sessions.

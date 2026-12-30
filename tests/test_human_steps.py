@@ -24,9 +24,7 @@ def test_human_steps_refuse_without_a_tty(xdg, cmd):
     env = dict(os.environ)
     p = subprocess.run([sys.executable, "-m", "pktveil", *cmd], input="ABCDEF\n",
                        capture_output=True, text=True, env=env, check=False)
-    assert p.returncode in (2, 3)
-    if cmd[0] == "reveal":
-        assert p.returncode == 3 and "interactive terminal" in p.stderr
+    assert p.returncode == 3 and "interactive terminal" in p.stderr
 
 
 def _with_pty(monkeypatch, answers, clock=None):
@@ -160,6 +158,7 @@ def test_unlock_command_grants_one_flow(xdg, pcaps, monkeypatch, capsys):
 
     shown = []
     monkeypatch.setattr(state, "human_confirm", lambda what, **k: shown.append(what))
+    monkeypatch.setattr(state, "require_tty", lambda: None)
     s, a = _session_with_capture(pcaps["cleartext"])
     fid = next(f["id"] for f in a.data["flows"] if f["http"])
     assert cli.main(["unlock", fid, "--ttl", "5m"]) == 0
@@ -174,6 +173,7 @@ def test_unlock_refuses_a_changed_file(xdg, pcaps, tmp_path, monkeypatch):
     from pktveil import cli
 
     monkeypatch.setattr(state, "human_confirm", lambda what, **k: None)
+    monkeypatch.setattr(state, "require_tty", lambda: None)
     p = tmp_path / "c.pcap"
     p.write_bytes(pcaps["cleartext"].read_bytes())
     s, a = _session_with_capture(p)
@@ -186,6 +186,7 @@ def test_reveal_command(xdg, pcaps, monkeypatch, capsys):
     from pktveil import cli
 
     monkeypatch.setattr(state, "human_confirm", lambda what, **k: None)
+    monkeypatch.setattr(state, "require_tty", lambda: None)
     s, a = _session_with_capture(pcaps["scan"])
     pid = a.pseudo.host("10.0.0.66")
     assert cli.main(["reveal", pid]) == 0
@@ -193,3 +194,39 @@ def test_reveal_command(xdg, pcaps, monkeypatch, capsys):
     assert cli.main(["reveal", "host-00000000"]) == 1
     ok, n, _ = state.audit_verify()
     assert ok and "10.0.0.66" not in state.audit_path().read_text()
+
+
+def test_session_choice_never_guesses(xdg, pcaps):
+    """qa T046 finding 1: a later client (an empty, newer session) must not be picked."""
+    s, _ = _session_with_capture(pcaps["scan"])
+    state.Session.create()                                    # client C, started later
+    assert state.Session.load().sid == s.sid                  # the one with captures
+    s2, _ = _session_with_capture(pcaps["benign"])
+    with pytest.raises(LookupError, match="several sessions") as e:
+        state.Session.load()
+    assert s.sid in str(e.value) and s2.sid in str(e.value)
+    assert state.Session.load(s2.sid).sid == s2.sid
+
+
+def test_unlock_error_names_the_session(xdg, pcaps, monkeypatch, capsys):
+    from pktveil import cli
+
+    monkeypatch.setattr(state, "human_confirm", lambda what, **k: None)
+    monkeypatch.setattr(state, "require_tty", lambda: None)
+    s, _ = _session_with_capture(pcaps["scan"])
+    assert cli.main(["unlock", "f-1", "--capture", "c-7", "--session", s.sid]) == 2
+    err = capsys.readouterr().err
+    assert s.sid in err and "c-1" in err and "--session" in err
+
+
+def test_reveal_checks_the_id_before_asking_for_a_code(xdg, pcaps, monkeypatch, capsys):
+    from pktveil import cli
+
+    def must_not_ask(*a, **k):
+        raise AssertionError("asked for a code for an unknown id")
+
+    monkeypatch.setattr(state, "human_confirm", must_not_ask)
+    monkeypatch.setattr(state, "require_tty", lambda: None)
+    s, _ = _session_with_capture(pcaps["scan"])
+    assert cli.main(["reveal", "host-00000000", "--session", s.sid]) == 1
+    assert s.sid in capsys.readouterr().err
