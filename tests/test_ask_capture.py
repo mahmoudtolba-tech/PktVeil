@@ -200,3 +200,23 @@ def test_scapy_capture_writes_a_readable_file(tmp_path, monkeypatch, ext):
     from pktveil.analysis import analyze
 
     assert analyze(str(out)).data["meta"]["packets"] == 3
+
+
+def test_scapy_capture_writes_through_the_claimed_fd(tmp_path, monkeypatch):
+    """Security S3 low nit: the writer gets /proc/self/fd/N, never the path again."""
+    import scapy.sendrecv
+    import scapy.utils
+
+    opened = []
+    real = scapy.utils.PcapNgWriter
+
+    class Spy(real):
+        def __init__(self, filename, *a, **k):
+            opened.append(filename)
+            super().__init__(filename, *a, **k)
+
+    monkeypatch.setattr(scapy.utils, "PcapNgWriter", Spy)
+    monkeypatch.setattr(scapy.sendrecv, "sniff", lambda **k: None)
+    out = tmp_path / "x.pcapng"
+    assert capture.main("eth0", 1, None, str(out), False, engine="scapy") == 0
+    assert opened and opened[0].startswith("/proc/self/fd/")

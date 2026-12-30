@@ -56,13 +56,25 @@ def _scapy(iface, count, duration, out, promisc) -> int:
 
     conf.sniff_promisc = bool(promisc)
     writer_cls = PcapNgWriter if out.endswith(".pcapng") else PcapWriter
-    # Claim the name first (O_EXCL, 0600, never through a symlink); scapy's pcapng writer
-    # only takes a path, so it reopens the file we now own.
-    os.close(os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
+    # Claim the name (O_EXCL, 0600, never through a symlink) and KEEP the fd. scapy's pcapng
+    # writer only takes a path, so give it /proc/self/fd/N: it reopens the very file we own,
+    # whatever happens to the name meanwhile (security S3 low nit). Without /proc, refuse a
+    # directory that others can write to unless it is sticky.
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    proc = f"/proc/self/fd/{fd}"
+    if not os.path.exists(proc):
+        st = os.stat(os.path.dirname(os.path.abspath(out)))
+        if st.st_mode & 0o002 and not st.st_mode & 0o1000:
+            os.close(fd)
+            os.unlink(out)
+            print("pktveil: the output directory is writable by others; choose another",
+                  file=sys.stderr)
+            return 2
+        proc = out
     failed = False
     w = None
     try:
-        w = writer_cls(out)
+        w = writer_cls(proc)
         sniff(iface=iface, count=count or 0, timeout=duration, store=False, prn=w.write)
     except PermissionError:
         failed = True
@@ -71,6 +83,7 @@ def _scapy(iface, count, duration, out, promisc) -> int:
     finally:
         if w is not None:
             w.close()
+        os.close(fd)
     if failed:
         # reviewer S3 nit: the file we just created (O_EXCL, so it is ours) would block a rerun
         with contextlib.suppress(OSError):
