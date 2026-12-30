@@ -4,21 +4,30 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pktveil"
-version = "3.0.0.dev0"
+dynamic = ["version"]
 description = "The packet analyzer that is safe to connect to an AI: local detectors, redacted views, no raw payloads to the model."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
+authors = [{ name = "Mahmoud Tolba" }]
 requires-python = ">=3.11"
 dependencies = [
   "scapy>=2.5,<3",
   "rich>=13",
   "mcp>=1.10",
 ]
+keywords = ["pcap", "packet-analysis", "mcp", "model-context-protocol", "ai-safety", "redaction", "network-security"]
 classifiers = [
-  "Programming Language :: Python :: 3",
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: System Administrators",
+  "Intended Audience :: Information Technology",
   "Operating System :: POSIX :: Linux",
   "Operating System :: MacOS",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Topic :: System :: Networking :: Monitoring",
   "Topic :: Security",
 ]
@@ -28,6 +37,14 @@ dev = ["pytest>=8", "ruff>=0.5"]
 
 [project.scripts]
 pktveil = "pktveil.cli:main"
+
+[project.urls]
+Source = "https://github.com/mahmoudtolba-tech/PktVeil"
+Issues = "https://github.com/mahmoudtolba-tech/PktVeil/issues"
+Changelog = "https://github.com/mahmoudtolba-tech/PktVeil/blob/main/CHANGELOG.md"
+
+[tool.hatch.version]
+path = "src/pktveil/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pktveil"]
