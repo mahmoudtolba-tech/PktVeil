@@ -4,13 +4,7 @@
 
 PktVeil reads a pcap/pcapng file on your machine, builds a flow table, runs local detectors and gives you, or an AI assistant, a summary. By default, the summary has real addresses and names replaced by stable pseudonyms. Credentials, URLs and payloads are left out entirely.
 
-> **Status: v3.0 in development (slice 2 of 3).** What works today:
-> - offline `analyze`, the detectors and redaction;
-> - the MCP server (stdio);
-> - human-only `unlock` and `reveal`;
-> - the tamper-evident audit.
->
-> Coming in slice 3: the local-model path (Ollama), live capture, CI, and per-client setup guides. This README describes only what is built.
+> **Status: v3.0 release candidate.** The client setup lines below are being re-checked from a clean install; any change will be noted here.
 
 ## What is different
 - **Redaction is on by default.**
@@ -28,9 +22,43 @@ PktVeil reads a pcap/pcapng file on your machine, builds a flow table, runs loca
 - **Tamper-evident audit.** Every tool call is logged with the sha256 and size of what was sent to the model, never the content, in a hash chain that `pktveil audit verify` re-walks.
 - **No root needed** for offline analysis, and **no telemetry, ever**.
 
-## Quickstart
+## 60-second quickstart
 ```bash
-pip install .                       # from a clone; Python 3.10+
+pip install .                                     # from a clone; Python 3.10+
+pktveil analyze capture.pcapng                    # local report, redacted, no AI involved
+```
+
+**A local model, nothing leaves your machine:**
+```bash
+ollama pull qwen2.5:7b
+pktveil ask capture.pcapng "Is anything suspicious in this capture?"
+```
+- `ask` runs the same redacted tools as the MCP server against Ollama at `http://127.0.0.1:11434/v1`.
+- Any other endpoint must be `https` and needs `--allow-remote-model`. It is printed before anything is sent, because the redacted views then leave your machine.
+- An API key, if your endpoint needs one, is read from `PKTVEIL_API_KEY` only.
+
+**Claude Code:**
+```bash
+claude mcp add pktveil -- pktveil mcp --root ~/captures
+```
+
+**Codex CLI** (`~/.codex/config.toml`):
+```toml
+[mcp_servers.pktveil]
+command = "pktveil"
+args = ["mcp", "--root", "/home/you/captures"]
+```
+
+**Gemini CLI** (`~/.gemini/settings.json`), **Cursor** (`~/.cursor/mcp.json`) and **Antigravity** (its MCP raw config) use the same shape:
+```json
+{ "mcpServers": { "pktveil": { "command": "pktveil",
+    "args": ["mcp", "--root", "/home/you/captures"] } } }
+```
+
+Then ask your assistant: *"Open capture.pcapng with pktveil and tell me what stands out."*
+
+## More commands
+```bash
 pktveil analyze capture.pcapng      # redacted report (the same ids an AI would see)
 pktveil analyze capture.pcapng --json             # the redacted views as JSON
 pktveil analyze capture.pcapng --real             # real values, for your eyes only
@@ -41,11 +69,7 @@ pktveil analyze capture.pcapng --min-severity medium
 ```bash
 pktveil mcp --root ~/captures          # the AI may open files under ~/captures only
 ```
-Register that command as a stdio MCP server in your client. For example, Claude Code:
-```bash
-claude mcp add pktveil -- pktveil mcp --root ~/captures
-```
-Step-by-step setup for Codex, Gemini CLI, Cursor and a local Ollama model comes in slice 3.
+Nothing listens on a port: the client starts this command and talks to it over stdin and stdout.
 
 **What the AI can call:**
 - `open_capture`, `capture_summary`, `list_findings`, `explain_finding`, `top_talkers`;
@@ -65,6 +89,15 @@ pktveil sessions prune --days 7               # deletes old session keys
 - Optionally, `--policy policy.json` with `{"reveal_public_domain_names": true}` shows public domain names in clear text, which is useful for C2 hunting.
   - It is printed when the server starts, and the model cannot change it.
   - Private names (`.local`, `.lan`, `.internal`, `.home.arpa`, single-label, reverse-DNS) stay pseudonymised regardless.
+
+## Live capture (separate, privileged step)
+```bash
+pktveil capture -i eth0 -d 60 -w /tmp/now.pcapng     # or -c 5000 for a packet count
+```
+- It uses Wireshark's `dumpcap` when installed (join the `wireshark` group, no root). Otherwise it uses scapy, which needs CAP_NET_RAW.
+- PktVeil never calls `sudo`. Promiscuous mode is off unless you pass `--promisc`.
+- It only writes a file, and refuses to overwrite one.
+- The AI has no capture tool.
 
 ## Detectors
 | Finding | Fires when |
@@ -86,7 +119,8 @@ Every finding gives the numbers that made it fire and the flow ids as evidence.
   - The terminal-and-code step stops an MCP-only client and accidental calls. It is not a security boundary against a determined same-user shell.
   - Client deny rules (Claude Code: `"permissions": {"deny": ["Bash(pktveil unlock:*)", "Bash(pktveil reveal:*)"]}`) only reduce accidental use. They are prefix rules and easy to route around.
   - **The strong setup:** run the MCP server in a client profile that has no shell tool.
-- Secret masking in unlocked payloads is a set of regular expressions. It will miss some secrets: unlock only flows you are willing to show the model.
+- An unlocked payload is shown **as captured**: host names, addresses and other content inside it are real. Only secret-looking values (and the HTTP `Host` header) are masked.
+- That masking is a set of regular expressions, and it will miss some secrets. A secret split across two TCP segments can escape it. Unlock only flows you are willing to show the model.
 - The audit is tamper-*evident*, not tamper-proof: anyone with your account can rewrite the whole chain. `pktveil audit head` prints the current head hash so you can note it somewhere else.
 - These are heuristics, not an IDS:
   - they can miss things and can fire on unusual but harmless traffic;
@@ -105,6 +139,7 @@ pytest            # every test uses synthetic captures generated by tests/gen_fi
 ruff check src tests
 ```
 - The fixtures never send packets: every `Ether()` has an explicit source and destination, and packets are only written with `wrpcap`.
+- CI (`.github/workflows/ci.yml`) runs on Python 3.10–3.13. Its actions are pinned by commit SHA, it has read-only permissions, and it installs with `--require-hashes` from `requirements-ci.txt`. Regenerate that file with `uv pip compile pyproject.toml --extra dev --universal --python-version 3.10 --generate-hashes -o requirements-ci.txt`.
 - `tests/test_canary.py` plants canary credentials, real-looking addresses and names, plus prompt-injection text, in the fixtures. It then checks that none of them appears in any view.
 
 ## Related work

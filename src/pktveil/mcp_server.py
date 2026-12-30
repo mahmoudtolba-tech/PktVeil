@@ -71,6 +71,24 @@ def load_policy(path: str | None) -> dict:
     return {"reveal_public_domain_names": bool(doc.get("reveal_public_domain_names", False))}
 
 
+AUDIT_ARG_MAX = 256
+
+
+def audit_args(args: dict) -> dict:
+    """Model-supplied args, each string capped (security S2 nit): a model cannot bloat the log."""
+    out = {}
+    for k, v in list(args.items())[:16]:
+        k = str(k)[:64]
+        if isinstance(v, str) and len(v) > AUDIT_ARG_MAX:
+            v = {"prefix": v[:AUDIT_ARG_MAX], "len": len(v),
+                 "sha256": hashlib.sha256(v.encode("utf-8", "replace")).hexdigest()}
+        elif not isinstance(v, (str, int, float, bool, type(None))):
+            s = json.dumps(v, default=str)
+            v = {"json_len": len(s), "sha256": hashlib.sha256(s.encode()).hexdigest()}
+        out[k] = v
+    return out
+
+
 class Server:
     def __init__(self, roots: list[str], policy: dict, session: state.Session | None = None,
                  max_bytes: int = MAX_BYTES, max_packets: int = MAX_PACKETS):
@@ -107,15 +125,24 @@ class Server:
         return c
 
     def call(self, tool: str, fn, args: dict) -> dict:
+        failure = None
         try:
             out = fn(**args)
         except (views.ViewError, CaptureError) as e:
-            out = {"error": str(e)}
+            out = {"error": str(e)}          # our own messages: written to be safe to show
+            failure = type(e).__name__
         except TypeError:
             out = {"error": "bad arguments"}
+            failure = "TypeError"
+        except Exception as e:  # noqa: BLE001 - reviewer S2 SHOULD-1: never leak raw text
+            # Any other exception text may carry a real address or path: the model gets a
+            # generic error, the audit gets the exception TYPE only.
+            out = {"error": "internal error; the call was logged locally"}
+            failure = type(e).__name__
         blob = json.dumps(out, sort_keys=True, ensure_ascii=True).encode()
-        state.audit("tool", session=self.session.sid, tool=tool, args=args,
-                    result_bytes=len(blob), result_sha256=hashlib.sha256(blob).hexdigest())
+        state.audit("tool", session=self.session.sid, tool=tool, args=audit_args(args),
+                    result_bytes=len(blob), result_sha256=hashlib.sha256(blob).hexdigest(),
+                    failure=failure)
         return out
 
     # -- tools
@@ -172,7 +199,9 @@ class Server:
                            max_file=self.max_bytes)
         return {"flow_id": flow_id, "unlocked_until_epoch": round(exp),
                 "payload": mask.payload_envelopes(raw["segments"]),
-                "note": "Secrets are masked on a best-effort basis. " + UNTRUSTED_NOTE}
+                "note": "The payload is as captured: names and addresses inside it are real. "
+                        "Secret-looking values are masked on a best-effort basis. "
+                        + UNTRUSTED_NOTE}
 
     def redaction_policy(self) -> dict:
         out = views.redaction_policy()

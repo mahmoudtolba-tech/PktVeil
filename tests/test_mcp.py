@@ -194,3 +194,57 @@ def test_session_files_are_private(env):
         assert oct((s.dir / f).stat().st_mode & 0o777) == "0o600"
     os.utime(s.dir / "key", (time.time() - 8 * 86400,) * 2)
     assert state.prune_sessions(7) == 1 and not s.dir.exists()
+
+
+def test_unlock_is_bound_to_capture_and_flow(env, pcaps):
+    """Architect: unlocking flow N in one capture never opens flow N in another."""
+    (env["root"] / "second.pcap").write_bytes(pcaps["cleartext"].read_bytes())
+
+    async def script(call, tools):
+        c1 = (await call("open_capture", path="all.pcap"))["capture_id"]
+        c2 = (await call("open_capture", path="second.pcap"))["capture_id"]
+        fid = "f-1"                               # exists in both captures
+        state, s = _session(env)
+        s.add_grant(c1, s.captures()[c1]["sha256"], fid, 60)
+        same = await call("get_flow_payload", capture_id=c1, flow_id=fid)
+        other = await call("get_flow_payload", capture_id=c2, flow_id=fid)
+        return same, other
+
+    same, other = mcp_session(env, script)["ret"]
+    assert "payload" in same
+    assert other["error"] == "locked"
+
+
+def test_any_exception_is_generic_and_audited(tmp_path, monkeypatch, pcaps):
+    """Reviewer S2 SHOULD-1: a raw exception (here a KeyError carrying a real IP and a canary)
+    never reaches the model, and the failed call is still audited."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "st"))
+    from pktveil import mcp_server, state, views
+
+    root = tmp_path / "r"
+    root.mkdir()
+    (root / "a.pcap").write_bytes(pcaps["scan"].read_bytes())
+    srv = mcp_server.Server([str(root)], {"reveal_public_domain_names": False})
+    srv.call("open_capture", srv.open_capture, {"path": "a.pcap"})
+
+    def boom(*a, **k):
+        raise KeyError(f"10.0.0.5 {gf.CANARY}-boom /home/someone/secret.pcap")
+
+    monkeypatch.setattr(views, "capture_summary", boom)
+    out = srv.call("capture_summary", srv.capture_summary, {"capture_id": "c-1"})
+    assert out == {"error": "internal error; the call was logged locally"}
+    raw = state.audit_path().read_text()
+    last = json.loads(raw.splitlines()[-1])
+    assert last["tool"] == "capture_summary" and last["failure"] == "KeyError"
+    assert "10.0.0.5" not in raw and gf.CANARY not in raw
+    assert state.audit_verify()[0]
+
+
+def test_masking_sees_secrets_split_across_segments():
+    from pktveil import mask
+
+    a = base64.b64encode(b"GET / HTTP/1.1\r\nAuthorization: Bearer SPLIT").decode()
+    b = base64.b64encode(b"SECRET-TAIL\r\n\r\n").decode()
+    envs = mask.payload_envelopes([{"dir": "client_to_server", "b64": a},
+                                   {"dir": "client_to_server", "b64": b}])
+    assert len(envs) == 1 and "SECRET-TAIL" not in envs[0]["text"]

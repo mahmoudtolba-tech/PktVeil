@@ -16,7 +16,7 @@ ENVELOPE_MAX = 4096
 
 _RULES = [
     # header values
-    (re.compile(rb"(?im)^((?:proxy-)?authorization|cookie|set-cookie|user-agent|x-api-key|"
+    (re.compile(rb"(?im)^((?:proxy-)?authorization|cookie|set-cookie|user-agent|host|x-api-key|"
                 rb"x-auth-token|x-amz-security-token)(\s*:\s*)[^\r\n]*"), rb"\1\2" + MASK.encode()),
     # request line: keep the method, mask the whole path and query
     (re.compile(rb"(?m)^([A-Z]{3,7}) (\S+)( HTTP/\d(?:\.\d)?)"), rb"\1 " + MASK.encode() + rb"\3"),
@@ -59,13 +59,21 @@ def envelope(source: str, data: bytes, limit: int = ENVELOPE_MAX) -> dict:
 
 
 def payload_envelopes(segments: list, limit: int = ENVELOPE_MAX) -> list:
-    out, used = [], 0
+    """Consecutive segments in one direction are joined BEFORE masking (reviewer S2 nit), so
+    a secret split across TCP segments still matches. One envelope per direction run."""
+    runs: list = []
     for s in segments:
         raw = base64.b64decode(s["b64"])
+        if runs and runs[-1][0] == s["dir"]:
+            runs[-1][1].extend(raw)
+        else:
+            runs.append((s["dir"], bytearray(raw)))
+    out, used = [], 0
+    for d, raw in runs:
         room = limit - used
         if room <= 0:
             break
-        env = envelope(f"payload:{s['dir']}", raw, room)
-        used += len(mask(raw)[:room])
+        env = envelope(f"payload:{d}", bytes(raw), room)
+        used += len(mask(bytes(raw))[:room])
         out.append(env)
     return out

@@ -1,4 +1,4 @@
-"""pktveil command line: analyze, mcp, unlock, reveal, audit, sessions. (S3: ask, capture.)"""
+"""pktveil command line: analyze, mcp, ask, capture, unlock, reveal, audit, sessions."""
 from __future__ import annotations
 
 import argparse
@@ -80,8 +80,9 @@ def _unlock(args) -> int:
             f"  {escape(args.flow)} {f['proto']} {escape(f['a'])}:{f['ap']} -> "
             f"{escape(f['b'])}:{f['bp']} ({f['pk_ab'] + f['pk_ba']} packets) "
             f"in {escape(rec['path'])}\n"
-            f"  for {ttl // 60} min {ttl % 60} s. Up to 4 KiB, secrets masked on a best-effort "
-            "basis.")
+            f"  for {ttl // 60} min {ttl % 60} s. Up to 4 KiB of the payload AS CAPTURED goes to "
+            "the AI: real names and addresses inside it are NOT pseudonymised; only "
+            "secret-looking values (and HTTP Host) are masked, best effort.")
     try:
         state.human_confirm(what)
     except state.NotHuman as e:
@@ -200,6 +201,22 @@ def main(argv=None) -> int:
     mc.add_argument("--policy", help="policy JSON (only reveal_public_domain_names)")
     mc.add_argument("--max-bytes", type=int, default=MAX_BYTES)
     mc.add_argument("--max-packets", type=int, default=MAX_PACKETS)
+    ak = sub.add_parser("ask", help="ask a local model (Ollama) about a capture, redacted")
+    ak.add_argument("capture")
+    ak.add_argument("question")
+    ak.add_argument("--model", default="qwen2.5:7b")
+    ak.add_argument("--url", default="http://127.0.0.1:11434/v1",
+                    help="OpenAI-compatible endpoint (default: local Ollama)")
+    ak.add_argument("--allow-remote-model", action="store_true",
+                    help="allow a non-loopback https endpoint (redacted views leave the machine)")
+    ak.add_argument("--max-steps", type=int, default=12)
+    cp = sub.add_parser("capture", help="PRIVILEGED: write a live capture to a file (no sudo)")
+    cp.add_argument("-i", "--interface", required=True)
+    cp.add_argument("-c", "--count", type=int)
+    cp.add_argument("-d", "--duration", type=int, help="seconds")
+    cp.add_argument("-w", "--write", required=True, help="output .pcap or .pcapng")
+    cp.add_argument("--promisc", action="store_true", help="promiscuous mode (off by default)")
+    cp.add_argument("--engine", choices=("auto", "dumpcap", "scapy"), default="auto")
     ul = sub.add_parser("unlock", help="HUMAN ONLY: release one flow's payload to the AI")
     ul.add_argument("flow")
     ul.add_argument("--capture")
@@ -225,5 +242,15 @@ def main(argv=None) -> int:
         except ValueError as e:
             print(f"pktveil: {e}", file=sys.stderr)
             return 2
+    if args.cmd == "ask":
+        from pktveil import ask
+
+        return ask.main(args.capture, args.question, args.url, args.model,
+                        args.allow_remote_model, max(1, min(args.max_steps, 30)))
+    if args.cmd == "capture":
+        from pktveil import capture
+
+        return capture.main(args.interface, args.count, args.duration, args.write,
+                            args.promisc, args.engine)
     return {"unlock": _unlock, "reveal": _reveal, "audit": _audit,
             "sessions": _sessions}[args.cmd](args)

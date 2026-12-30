@@ -1,0 +1,87 @@
+"""`pktveil capture`: the separate, privileged step. It only ever writes a pcap(ng).
+
+- dumpcap when present (Wireshark's capability model: run as a user in the
+  `wireshark` group, no root), else scapy, which needs CAP_NET_RAW.
+- No sudo, no shell, and no promiscuous toggling of the interface: promiscuous
+  mode is off unless you pass --promisc (then it is the capture library's own
+  per-socket setting, never `ip link set`).
+- The MCP server has no capture tool, by design.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+IFACE_RE = re.compile(r"^[A-Za-z0-9_.:@-]{1,32}$")
+
+
+class CaptureArgError(ValueError):
+    pass
+
+
+def check_args(iface: str, count: int | None, duration: int | None, out: str) -> None:
+    if not IFACE_RE.match(iface or ""):
+        raise CaptureArgError("interface names are letters, digits and _ . : @ - only")
+    if not count and not duration:
+        raise CaptureArgError("give -c PACKETS or -d SECONDS (a capture always ends)")
+    if count is not None and not 0 < count <= 10_000_000:
+        raise CaptureArgError("-c must be 1..10000000")
+    if duration is not None and not 0 < duration <= 86_400:
+        raise CaptureArgError("-d must be 1..86400 seconds")
+    if not out.endswith((".pcap", ".pcapng")):
+        raise CaptureArgError("-w must end in .pcap or .pcapng")
+    if os.path.lexists(out):
+        raise CaptureArgError("the output file exists; refusing to overwrite it")
+
+
+def dumpcap_argv(dumpcap: str, iface: str, count, duration, out: str, promisc: bool) -> list:
+    argv = [dumpcap, "-q", "-i", iface, "-w", out]
+    if not promisc:
+        argv.append("-p")
+    if count:
+        argv += ["-c", str(int(count))]
+    if duration:
+        argv += ["-a", f"duration:{int(duration)}"]
+    return argv
+
+
+def _scapy(iface, count, duration, out, promisc) -> int:
+    from scapy.config import conf
+    from scapy.sendrecv import sniff
+    from scapy.utils import PcapNgWriter, PcapWriter
+
+    conf.sniff_promisc = bool(promisc)
+    writer_cls = PcapNgWriter if out.endswith(".pcapng") else PcapWriter
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        w = writer_cls(fh)
+        try:
+            sniff(iface=iface, count=count or 0, timeout=duration, store=False,
+                  prn=w.write)
+        except PermissionError:
+            print("pktveil: capturing needs CAP_NET_RAW (or install Wireshark's dumpcap and "
+                  "join the wireshark group); pktveil never calls sudo", file=sys.stderr)
+            return 3
+        finally:
+            w.flush()
+    return 0
+
+
+def main(iface: str, count, duration, out: str, promisc: bool, engine: str = "auto") -> int:
+    try:
+        check_args(iface, count, duration, out)
+    except CaptureArgError as e:
+        print(f"pktveil: {e}", file=sys.stderr)
+        return 2
+    dumpcap = shutil.which("dumpcap") if engine in ("auto", "dumpcap") else None
+    if engine == "dumpcap" and not dumpcap:
+        print("pktveil: dumpcap not found", file=sys.stderr)
+        return 2
+    print(f"capturing on {iface} -> {out} (promiscuous: {'on' if promisc else 'off'}, "
+          f"engine: {'dumpcap' if dumpcap else 'scapy'})", file=sys.stderr)
+    if dumpcap:
+        return subprocess.call(dumpcap_argv(dumpcap, iface, count, duration, out, promisc))  # noqa: S603
+    return _scapy(iface, count, duration, out, promisc)
