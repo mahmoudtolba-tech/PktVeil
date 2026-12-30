@@ -26,7 +26,10 @@ python -m http.server 8080 --bind 127.0.0.1 >/dev/null 2>&1 &
 import time, urllib.request as u
 end = time.time() + 15
 while time.time() < end:
-    u.urlopen(\"http://127.0.0.1:8080/\").read()
+    try:
+        u.urlopen(\"http://127.0.0.1:8080/\", timeout=2).read()
+    except OSError:
+        pass  # server not listening yet: keep trying (reviewer note)
     time.sleep(0.3)
 " ) &
 python -m pktveil capture -i lo -c 60 -d 20 -w /tmp/live.pcapng --engine scapy
