@@ -1,429 +1,79 @@
-# Advanced Packet Analyzer v2.0
+# PktVeil
 
-<div align="center">
+**The packet analyzer that is safe to connect to an AI.**
 
-**Professional Network Traffic Capture and Analysis Tool**
+PktVeil reads a pcap/pcapng file on your machine, builds a flow table, runs local detectors and gives you, or an AI assistant, a summary. By default, the summary has real addresses and names replaced by stable pseudonyms. Credentials, URLs and payloads are left out entirely.
 
-[![Python](https://img.shields.io/badge/Python-3.7+-blue.svg)](https://www.python.org/downloads/)
-[![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Scapy](https://img.shields.io/badge/Scapy-2.5+-orange.svg)](https://scapy.net/)
+> **Status: v3.0 in development (slice 1 of 3).** What works today: offline `analyze`, detectors, redaction, tests. Coming next:
+> - the MCP server for Claude Code / Codex / Gemini CLI / Cursor, with human-only payload unlock and the tamper-evident audit (slice 2);
+> - the local-model path (Ollama), live capture and CI (slice 3).
+>
+> Until those land, this README describes only what is built.
 
-*A modern, feature-rich packet sniffer with beautiful terminal UI and advanced analysis capabilities*
+## What is different
+- **Redaction is on by default.**
+  - IPv4 and IPv6 addresses, MAC addresses, host names (DNS, mDNS, NBNS, DHCP, TLS SNI, HTTP Host) and Wi-Fi SSIDs become stable pseudonyms such as `host-7f3a91c2`.
+  - The pseudonyms are HMAC-SHA256 under a random key that is new for each analysis. They are consistent within one analysis and can't be linked across analyses.
+- **Some things are never extracted at all.** Credentials, cookies, Authorization headers, URL paths and query strings, User-Agents, usernames, e-mail addresses and payload bytes are not even pulled out of the packets. A detector reports *that* a cleartext login happened ("FTP login", "HTTP Basic"), never what was typed.
+- **The parser is isolated.**
+  - Hostile captures are parsed in a separate worker process with memory and CPU limits and no network.
+  - It refuses symlinks, FIFOs and devices, and enforces size and packet caps.
+- **Terminal output is escaped.** Every string that came from the network is escaped before it reaches your terminal, so a DNS name can't hide text with ANSI escapes or fake a line with Rich markup.
+- **No root needed** for offline analysis, and **no telemetry, ever**.
 
-</div>
-
----
-
-## Features
-
-### 🎨 Modern Terminal UI
-- **Beautiful interface** powered by Rich library
-- **Real-time packet display** with live statistics
-- **Interactive menus** for easy configuration
-- **Color-coded protocols** for quick identification
-- **Progress indicators** and status updates
-
-### 📊 Advanced Analysis
-- **Deep packet inspection** - Extract detailed information from packets
-- **Protocol statistics** - Real-time breakdown of traffic by protocol
-- **Traffic analysis** - Identify top talkers and conversation pairs
-- **Anomaly detection** - Basic security alerts (port scanning, unusual patterns)
-- **Bandwidth monitoring** - Track bytes/packets per second
-
-### 💾 Multiple Export Formats
-- **PCAP** - Standard format for Wireshark and other tools
-- **JSON** - Structured data for programmatic analysis
-- **CSV** - Spreadsheet-compatible format
-- **Statistics reports** - Comprehensive traffic summaries
-
-### ⚡ High Performance
-- **Optimized Python core** using Scapy
-- **Optional C++ module** for performance-critical operations
-- **Memory-efficient** packet buffering
-- **Multi-threaded** capture and display
-
-### 🔍 Protocol Support
-- **TCP** - Full analysis with port and flag information
-- **UDP** - Source/destination tracking
-- **ICMP** - Network diagnostics
-- **ARP** - Layer 2 address resolution
-- **DHCP/BOOTP** - Network configuration
-- **And more** - Extensible architecture
-
----
-
-## Installation
-
-### Quick Setup (Automated)
-
-The easiest way to get started is using the automated setup script:
-
+## Quickstart
 ```bash
-# Clone or download the repository
-cd PacketCapture
-
-# Run setup script (creates venv and installs everything)
-chmod +x setup.sh
-./setup.sh
+pip install .                       # from a clone; Python 3.10+
+pktveil analyze capture.pcapng      # redacted report (the same ids an AI would see)
+pktveil analyze capture.pcapng --json             # the redacted views as JSON
+pktveil analyze capture.pcapng --real             # real values, for your eyes only
+pktveil analyze capture.pcapng --min-severity medium
 ```
 
-The setup script will:
-- ✅ Check Python version (3.7+ required)
-- ✅ Create a virtual environment
-- ✅ Install all dependencies
-- ✅ Compile C++ performance module (optional)
-- ✅ Create a launcher script
+## Detectors
+| Finding | Fires when |
+|---|---|
+| TCP port scan | one source sends SYNs to ≥ 15 ports on one host that don't complete a handshake |
+| Host sweep / ping sweep | one source probes one port, or pings, on ≥ 15 hosts |
+| ARP spoofing | one IP is claimed by more than one MAC; or a gratuitous ARP storm |
+| DNS tunnelling | ≥ 20 queries under one domain with long or high-entropy subdomains, or many TXT/NULL queries |
+| Beaconing | ≥ 8 connections to one peer at a regular interval (jitter ≤ 10 %) |
+| Cleartext credentials | HTTP Basic/Bearer/Digest/NTLM, cookies over HTTP, FTP, POP3, IMAP, SMTP AUTH, LDAP simple bind, Telnet, SNMP v1/v2c community: **the type only** |
+| Unencrypted protocols | FTP, Telnet, HTTP, POP3, IMAP, SMTP, LDAP, SNMP v1/v2c |
+| Deprecated TLS | SSL 3.0, TLS 1.0 or 1.1 negotiated |
+| Large outbound transfer | one internal host sends ≥ 100 MiB to one public host |
 
-### Manual Installation
+Every finding gives the numbers that made it fire and the flow ids as evidence.
 
-If you prefer manual setup:
+## Honest limitations
+- These are heuristics, not an IDS:
+  - they can miss things and can fire on unusual but harmless traffic;
+  - the thresholds are listed above and in `src/pktveil/detect.py`.
+- **Pseudonyms hide values, not patterns.**
+  - Ports, sizes, timings and an OUI vendor name (for example, a rare device maker) can still tell a reader something.
+  - Don't share redacted output where even that is too much.
+- TLS certificates are not parsed yet. In TLS 1.3 they are encrypted anyway.
+- Decoding uses scapy in pure Python. It is fine for captures up to a few million packets, not for line-rate traffic.
+- `--real` prints real values. **Don't paste that output into an AI chat.**
 
+## Development
 ```bash
-# Create virtual environment
-python3 -m venv venv
-
-# Activate virtual environment
-source venv/bin/activate
-
-# Install dependencies
-pip install -r requirements.txt
-
-# (Optional) Compile C++ module for better performance
-g++ -O3 -shared -fPIC -o packet_processor.so packet_processor.cpp
+pip install -e '.[dev]'
+pytest            # every test uses synthetic captures generated by tests/gen_fixtures.py
+ruff check src tests
 ```
+- The fixtures never send packets: every `Ether()` has an explicit source and destination, and packets are only written with `wrpcap`.
+- `tests/test_canary.py` plants canary credentials, real-looking addresses and names, plus prompt-injection text, in the fixtures. It then checks that none of them appears in any view.
 
-### Requirements
+## Related work
+Other pcap tools for AI clients already exist, and some share single ideas with PktVeil:
+- [tshark-mcp-server](https://github.com/Kx96xx/tshark-mcp-server) has opt-in IP tokens and marks untrusted text fields;
+- blood-pcap strips HTTP and FTP credentials.
 
-- **Python 3.7+**
-- **Root/sudo privileges** (required for packet capture)
-- **pip** (Python package installer)
-- **Linux** (tested on Ubuntu/Debian, should work on most distributions)
+PktVeil's aim is the combination: redaction on by default, covering addresses, MACs and names, and payloads released only by a human, one flow at a time. That second part arrives in slice 2.
 
-**Optional:**
-- **g++** compiler (for C++ performance module)
-
----
-
-## Usage
-
-### Quick Start
-
-```bash
-# Using the launcher (recommended)
-./run.sh
-
-# Or manually with venv
-source venv/bin/activate
-sudo python3 main.py
-```
-
-### Interactive Mode
-
-The tool will guide you through:
-
-1. **Select Network Interface**
-   - Choose from available interfaces (eth0, wlan0, etc.)
-
-2. **Choose Protocol Filter**
-   - TCP, UDP, ICMP, ARP, or All protocols
-
-3. **Configure Capture**
-   - Number of packets (0 = unlimited)
-   - Timeout duration (0 = no timeout)
-
-4. **Monitor Traffic**
-   - Real-time packet feed
-   - Live statistics
-   - Security alerts
-
-5. **Export Results**
-   - Choose format(s)
-   - Save captures for later analysis
-
-### Example Session
-
-```
-╔═══════════════════════════════════════════════════════════╗
-║                                                           ║
-║         ADVANCED PACKET ANALYZER v2.0                     ║
-║         Real-time Network Traffic Analysis                ║
-║                                                           ║
-╚═══════════════════════════════════════════════════════════╝
-
-Available Network Interfaces:
-┌────┬───────────┐
-│ No.│ Interface │
-├────┼───────────┤
-│ 1  │ eth0      │
-│ 2  │ wlan0     │
-└────┴───────────┘
-
-Select interface number [1]: 1
-✓ Selected interface: eth0
-
-Protocol Filter:
-┌────┬──────┬────────────────────────────────────────────┐
-│ No.│ Proto│ Description                                │
-├────┼──────┼────────────────────────────────────────────┤
-│ 1  │ TCP  │ Transmission Control Protocol              │
-│ 2  │ UDP  │ User Datagram Protocol                     │
-│ 3  │ ICMP │ Internet Control Message Protocol          │
-│ 4  │ ARP  │ Address Resolution Protocol                │
-│ 5  │ ALL  │ All Protocols                              │
-└────┴──────┴────────────────────────────────────────────┘
-
-Select protocol [5]: 5
-✓ Protocol filter: all
-
-Capture Configuration:
-Number of packets to capture (0 = unlimited): 1000
-Capture timeout in seconds (0 = no timeout): 60
-
-Ready to start capture!
-  Interface: eth0
-  Protocol: all
-  Packets: 1000
-  Timeout: 60 seconds
-
-Start capture? [Y/n]: y
-
-[Live capture screen with real-time updates...]
-```
-
----
-
-## Architecture
-
-```
-PacketCapture/
-│
-├── main.py                  # Entry point
-├── packet_analyzer.py       # Core packet analysis engine
-├── ui_interface.py          # Rich-based terminal UI
-├── packet_processor.cpp     # C++ performance module (optional)
-│
-├── requirements.txt         # Python dependencies
-├── setup.sh                 # Automated setup script
-├── run.sh                   # Launcher script
-│
-├── S1.py                    # Original simple version (legacy)
-└── README.md                # This file
-```
-
-### Components
-
-#### `packet_analyzer.py`
-- Core packet capture and analysis
-- Statistics tracking and anomaly detection
-- Export functionality (PCAP, JSON, CSV)
-- Search and filtering capabilities
-
-#### `ui_interface.py`
-- Modern terminal UI using Rich library
-- Interactive menus and prompts
-- Real-time packet display
-- Statistics visualization
-
-#### `packet_processor.cpp` (Optional)
-- High-performance C++ module
-- Fast packet parsing
-- Protocol detection
-- Pattern matching
-
----
-
-## Advanced Features
-
-### Security Alerts
-
-The analyzer includes basic intrusion detection:
-
-- **Port Scanning Detection** - Identifies hosts scanning multiple ports
-- **Traffic Anomalies** - Unusual packet patterns
-- **High-volume Sources** - Hosts sending excessive traffic
-
-### Statistics Analysis
-
-Comprehensive traffic analysis:
-
-```json
-{
-  "total_packets": 15234,
-  "total_bytes": 12485672,
-  "packets_per_second": 253.9,
-  "bytes_per_second": 208094.5,
-  "protocols": {
-    "TCP": 12456,
-    "UDP": 2341,
-    "ICMP": 437
-  },
-  "top_talkers": [
-    ["192.168.1.100", 8234],
-    ["192.168.1.50", 3456]
-  ],
-  "suspicious_patterns": [
-    "Possible port scan from 192.168.1.200"
-  ]
-}
-```
-
-### Export Formats
-
-**PCAP Format:**
-- Standard packet capture format
-- Open with Wireshark, tcpdump, etc.
-- Preserves raw packet data
-
-**JSON Format:**
-- Structured, human-readable
-- Includes metadata and statistics
-- Easy to parse programmatically
-
-**CSV Format:**
-- Spreadsheet compatible
-- Import into Excel, Google Sheets
-- Simple tabular format
-
----
-
-## Comparison: Original vs Advanced
-
-| Feature | S1.py (Original) | v2.0 (Advanced) |
-|---------|------------------|-----------------|
-| UI | Basic text prompts | Rich terminal UI |
-| Real-time display | No | Yes |
-| Statistics | No | Yes |
-| Export formats | Text log only | PCAP, JSON, CSV |
-| Anomaly detection | No | Yes |
-| Performance | Basic | Optimized + C++ |
-| Memory management | Unlimited | Smart buffering |
-| Error handling | Basic | Comprehensive |
-| Documentation | Minimal | Extensive |
-
----
-
-## Troubleshooting
-
-### "Permission Denied" Error
-
-Packet capture requires root privileges:
-
-```bash
-# Make sure to run with sudo
-sudo python3 main.py
-
-# Or use the launcher
-./run.sh  # automatically uses sudo
-```
-
-### "scapy not found" Error
-
-Install dependencies:
-
-```bash
-source venv/bin/activate
-pip install -r requirements.txt
-```
-
-### "No interfaces found" Error
-
-Check network interfaces:
-
-```bash
-ip link show
-# or
-ifconfig -a
-```
-
-Make sure you're running on Linux. This tool is designed for Linux systems.
-
-### High CPU Usage
-
-For better performance:
-
-1. Compile the C++ module:
-   ```bash
-   g++ -O3 -shared -fPIC -o packet_processor.so packet_processor.cpp
-   ```
-
-2. Use specific protocol filters instead of "all"
-
-3. Limit packet count for large captures
-
----
-
-## Security & Legal Notice
-
-⚠️ **IMPORTANT:** This tool is for **educational and authorized use only**.
-
-- Only capture traffic on networks you own or have permission to monitor
-- Packet sniffing may be illegal without authorization
-- Some jurisdictions have strict laws about network monitoring
-- Always obtain proper authorization before use
-- Use responsibly and ethically
-
-This tool is intended for:
-- Network administrators troubleshooting issues
-- Security researchers (with authorization)
-- Students learning about networking
-- Developers testing applications
-- Penetration testers (with client authorization)
-
----
-
-## Contributing
-
-Contributions are welcome! Areas for improvement:
-
-- Additional protocol parsers
-- More sophisticated anomaly detection
-- GUI version (tkinter/PyQt)
-- Windows/macOS support
-- Performance optimizations
-- Additional export formats
-
----
+## Legal
+Only analyze traffic you own or are authorised to inspect.
 
 ## License
-
-MIT License - See LICENSE file for details
-
----
-
-## Author
-
-Created as an educational project to demonstrate:
-- Network packet analysis
-- Modern Python development practices
-- Terminal UI design with Rich
-- C++/Python integration
-- Security tool development
-
----
-
-## Acknowledgments
-
-- **Scapy** - Powerful packet manipulation library
-- **Rich** - Beautiful terminal formatting
-- **Python Community** - Excellent documentation and libraries
-
----
-
-## Version History
-
-**v2.0** (Current)
-- Complete rewrite with modern UI
-- Advanced statistics and analysis
-- Multiple export formats
-- C++ performance module
-- Anomaly detection
-- Automated setup
-
-**v1.0** (S1.py)
-- Basic packet capture
-- Simple text logging
-- Manual configuration
-
----
-
-**Happy Packet Analyzing! 📡🔍**
+MIT, see [LICENSE](LICENSE).
