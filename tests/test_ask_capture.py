@@ -127,3 +127,42 @@ def test_capture_source_has_no_sudo_or_shell():
     assert "sudo " not in src.replace("never calls sudo", "").replace("No sudo", "")
     assert "shell=True" not in src and "os.system" not in src and "ip link" not in \
         src.replace("never `ip link set`", "")
+
+
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_redirects_are_refused_and_the_key_never_follows(monkeypatch, code):
+    """Security S3 SHOULD-1: a 3xx from the endpoint is refused; no second request at all."""
+    hits = []
+
+    class Elsewhere(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            hits.append(dict(self.headers))
+            self.send_response(200)
+            self.end_headers()
+
+    other = HTTPServer(("127.0.0.1", 0), Elsewhere)
+    threading.Thread(target=other.serve_forever, daemon=True).start()
+
+    class Redirector(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            self.send_response(code)
+            self.send_header("Location", f"http://127.0.0.1:{other.server_port}/steal")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    red = HTTPServer(("127.0.0.1", 0), Redirector)
+    threading.Thread(target=red.serve_forever, daemon=True).start()
+    monkeypatch.setenv("PKTVEIL_API_KEY", "CANARY-PKTVEIL-apikey")
+    try:
+        with pytest.raises(ask.AskError, match="redirected; refused"):
+            ask._post(f"http://127.0.0.1:{red.server_port}/v1", {"x": 1}, 10)
+    finally:
+        red.shutdown()
+        other.shutdown()
+    assert hits == []

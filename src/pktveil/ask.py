@@ -47,6 +47,14 @@ class AskError(Exception):
     pass
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Security S3 SHOULD-1: never follow a redirect. urllib would re-send the request,
+    Authorization header included, to wherever a 3xx points (http, another host)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise AskError("the model endpoint redirected; refused")
+
+
 def check_url(url: str, allow_remote: bool) -> str:
     """Loopback may be http. Anything else needs the flag and https (security: remote URL)."""
     u = urllib.parse.urlparse(url)
@@ -87,7 +95,7 @@ def _post(url: str, body: dict, timeout: int) -> dict:
         req.add_header("Authorization", f"Bearer {key}")
     try:
         # no proxies from the environment: "local" must stay local
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
         with opener.open(req, timeout=timeout) as r:
             raw = r.read(MAX_RESPONSE + 1)
     except OSError as e:
