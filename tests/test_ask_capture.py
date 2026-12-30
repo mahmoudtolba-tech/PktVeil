@@ -166,3 +166,37 @@ def test_redirects_are_refused_and_the_key_never_follows(monkeypatch, code):
         red.shutdown()
         other.shutdown()
     assert hits == []
+
+
+def test_scapy_capture_without_permission_leaves_no_file(tmp_path, monkeypatch):
+    import scapy.sendrecv
+
+    def denied(**k):
+        raise PermissionError("Operation not permitted")
+
+    monkeypatch.setattr(scapy.sendrecv, "sniff", denied)
+    out = tmp_path / "x.pcapng"
+    assert capture.main("eth0", 5, None, str(out), False, engine="scapy") == 3
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("ext", ["pcap", "pcapng"])
+def test_scapy_capture_writes_a_readable_file(tmp_path, monkeypatch, ext):
+    import scapy.sendrecv
+    from scapy.layers.inet import IP, TCP
+    from scapy.layers.l2 import Ether
+
+    def fake_sniff(prn=None, **k):
+        for i in range(3):
+            p = Ether(src="02:00:00:00:00:01", dst="02:00:00:00:00:02") / \
+                IP(src="10.9.0.1", dst="10.9.0.2") / TCP(dport=80 + i, flags="S")
+            p.time = 1_767_000_000 + i
+            prn(p)
+
+    monkeypatch.setattr(scapy.sendrecv, "sniff", fake_sniff)
+    out = tmp_path / f"x.{ext}"
+    assert capture.main("eth0", 3, None, str(out), False, engine="scapy") == 0
+    assert oct(out.stat().st_mode & 0o777) == "0o600"
+    from pktveil.analysis import analyze
+
+    assert analyze(str(out)).data["meta"]["packets"] == 3

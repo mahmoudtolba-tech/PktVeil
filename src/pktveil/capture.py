@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -55,18 +56,26 @@ def _scapy(iface, count, duration, out, promisc) -> int:
 
     conf.sniff_promisc = bool(promisc)
     writer_cls = PcapNgWriter if out.endswith(".pcapng") else PcapWriter
-    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "wb") as fh:
-        w = writer_cls(fh)
-        try:
-            sniff(iface=iface, count=count or 0, timeout=duration, store=False,
-                  prn=w.write)
-        except PermissionError:
-            print("pktveil: capturing needs CAP_NET_RAW (or install Wireshark's dumpcap and "
-                  "join the wireshark group); pktveil never calls sudo", file=sys.stderr)
-            return 3
-        finally:
-            w.flush()
+    # Claim the name first (O_EXCL, 0600, never through a symlink); scapy's pcapng writer
+    # only takes a path, so it reopens the file we now own.
+    os.close(os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
+    failed = False
+    w = None
+    try:
+        w = writer_cls(out)
+        sniff(iface=iface, count=count or 0, timeout=duration, store=False, prn=w.write)
+    except PermissionError:
+        failed = True
+        print("pktveil: capturing needs CAP_NET_RAW (or install Wireshark's dumpcap and "
+              "join the wireshark group); pktveil never calls sudo", file=sys.stderr)
+    finally:
+        if w is not None:
+            w.close()
+    if failed:
+        # reviewer S3 nit: the file we just created (O_EXCL, so it is ours) would block a rerun
+        with contextlib.suppress(OSError):
+            os.unlink(out)
+        return 3
     return 0
 
 
