@@ -1,9 +1,0 @@
-# Advanced Packet Analyzer - Python Dependencies
-
-scapy>=2.5.0
-
-rich>=13.0.0
-
-pandas>=2.0.0
-
-psutil>=5.9.0
